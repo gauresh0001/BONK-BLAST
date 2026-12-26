@@ -122,7 +122,7 @@ See [`ANDROID_LAN_GUIDE.md`](ANDROID_LAN_GUIDE.md) for full LAN and native Capac
 
 This repository includes an automated GitHub Actions workflow at [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) that:
 
-1. Sets up **Node.js 20**, **Java 21 (Temurin)**, **Android SDK 35** (`platform-tools`, `platforms;android-35`, `build-tools;35.0.0`), and **Gradle caching**.
+1. Sets up **Node.js 22**, **Java 21 (Temurin)**, **Android SDK 35** (`platform-tools`, `platforms;android-35`, `build-tools;35.0.0`), and **Gradle caching**.
 2. Builds the production web bundle (`npm run build`).
 3. Scaffolds **Capacitor 7** Android packaging while preserving the project's `AndroidManifest.xml`, `strings.xml`, `FileProvider`, landscape lock, LAN cleartext setting, and all official launcher/adaptive icons (`android/app/src/main/res/`).
 4. Compiles a **signed release APK** if signing secrets are configured, or an installable **debug-signed APK** otherwise.

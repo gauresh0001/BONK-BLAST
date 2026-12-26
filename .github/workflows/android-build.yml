@@ -29,11 +29,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: 'npm'
+          node-version: 22
 
       - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
@@ -46,7 +45,9 @@ jobs:
 
       - name: Install required Android SDK components
         run: |
+          set +o pipefail
           yes | sdkmanager --licenses > /dev/null || true
+          set -e
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle cache
@@ -63,7 +64,7 @@ jobs:
 
       - name: Scaffold Capacitor Android project & preserve official BONK BLAST! config
         run: |
-          if [ ! -f android/build.gradle ]; then
+          if [ ! -f android/build.gradle ] || [ ! -f android/gradlew ]; then
             mkdir -p /tmp/bonk_android_custom
             if [ -d android/app/src/main/res ]; then
               cp -r android/app/src/main/res /tmp/bonk_android_custom/res
@@ -168,15 +169,16 @@ jobs:
             ALIGNED_APK="/tmp/bonk-blast-aligned.apk"
             OUT_APK="BONK-BLAST-${RELEASE_TAG}-release.apk"
 
-            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -v 4 "$UNSIGNED_APK" "$ALIGNED_APK" > /dev/null
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+            SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+            "$SDK_ROOT/build-tools/35.0.0/zipalign" -f -v 4 "$UNSIGNED_APK" "$ALIGNED_APK" > /dev/null
+            "$SDK_ROOT/build-tools/35.0.0/apksigner" sign \
               --ks "$KEYSTORE_PATH" \
               --ks-pass "env:KEYSTORE_PASS" \
               --ks-key-alias "$KEY_ALIAS" \
               --key-pass "env:KEY_PASS" \
               --out "$OUT_APK" \
               "$ALIGNED_APK"
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$OUT_APK"
+            "$SDK_ROOT/build-tools/35.0.0/apksigner" verify "$OUT_APK"
             rm -f "$KEYSTORE_PATH" "$ALIGNED_APK"
             echo "apk_variant=signed-release" >> "$GITHUB_OUTPUT"
           else
