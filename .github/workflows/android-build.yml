@@ -1,0 +1,223 @@
+name: Android APK Build & Release
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag (e.g. v1.0.1). Leave blank to auto-pick the next unused patch tag.'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & Publish BONK BLAST! APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install required Android SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps || npm install
+
+      - name: Build production web bundle (dist/)
+        run: npm run build
+
+      - name: Install Capacitor 7 packaging dependencies
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+
+      - name: Scaffold Capacitor Android project & preserve official BONK BLAST! config
+        run: |
+          if [ ! -f android/build.gradle ]; then
+            mkdir -p /tmp/bonk_android_custom
+            if [ -d android/app/src/main/res ]; then
+              cp -r android/app/src/main/res /tmp/bonk_android_custom/res
+            fi
+            if [ -f android/app/src/main/AndroidManifest.xml ]; then
+              cp android/app/src/main/AndroidManifest.xml /tmp/bonk_android_custom/AndroidManifest.xml
+            fi
+            if [ -f android/app/src/main/ic_launcher-playstore.png ]; then
+              cp android/app/src/main/ic_launcher-playstore.png /tmp/bonk_android_custom/ic_launcher-playstore.png
+            fi
+
+            rm -rf android
+            npx cap add android
+
+            if [ -d /tmp/bonk_android_custom/res ]; then
+              rm -rf android/app/src/main/res/mipmap-*
+              rm -f android/app/src/main/res/drawable/ic_launcher_background.xml
+              rm -f android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
+              cp -r /tmp/bonk_android_custom/res/* android/app/src/main/res/
+            fi
+            if [ -f /tmp/bonk_android_custom/AndroidManifest.xml ]; then
+              cp /tmp/bonk_android_custom/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+            fi
+            if [ -f /tmp/bonk_android_custom/ic_launcher-playstore.png ]; then
+              cp /tmp/bonk_android_custom/ic_launcher-playstore.png android/app/src/main/ic_launcher-playstore.png
+            fi
+          fi
+          npx cap sync android
+
+      - name: Configure Gradle & check signing secrets
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x android/gradlew
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "signed_release=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets detected. Building signed release APK."
+          else
+            echo "signed_release=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not set. Building installable debug-signed APK."
+          fi
+
+      - name: Resolve unique release tag (never overwrite existing releases)
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -e
+          RELEASE_TAGS="$(gh api --paginate "repos/${{ github.repository }}/releases" --jq '.[].tag_name' || true)"
+          GIT_TAGS="$(git tag --list || true)"
+          EXISTING_TAGS="$(printf '%s\n%s\n' "$RELEASE_TAGS" "$GIT_TAGS")"
+
+          tag_exists() {
+            printf '%s\n' "$EXISTING_TAGS" | grep -Fxq "$1"
+          }
+
+          if [ -n "$INPUT_TAG" ]; then
+            CANDIDATE="$INPUT_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            CANDIDATE="$REF_NAME"
+          else
+            CANDIDATE="v1.0.1"
+          fi
+
+          if tag_exists "$CANDIDATE"; then
+            BASE_PATCH=1
+            while tag_exists "v1.0.${BASE_PATCH}"; do
+              BASE_PATCH=$((BASE_PATCH + 1))
+            done
+            RELEASE_TAG="v1.0.${BASE_PATCH}"
+            echo "Tag '$CANDIDATE' already exists; using unused tag '$RELEASE_TAG' to avoid overwriting."
+          else
+            RELEASE_TAG="$CANDIDATE"
+          fi
+
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Selected release tag: ${RELEASE_TAG}"
+
+      - name: Build Android APK
+        id: apk
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SIGNED_RELEASE: ${{ steps.signing.outputs.signed_release }}
+          RELEASE_TAG: ${{ steps.tag.outputs.release_tag }}
+        run: |
+          set -e
+          if [ "$SIGNED_RELEASE" = "true" ]; then
+            (cd android && ./gradlew assembleRelease --no-daemon)
+            KEYSTORE_PATH="/tmp/bonk-blast-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+            UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+            ALIGNED_APK="/tmp/bonk-blast-aligned.apk"
+            OUT_APK="BONK-BLAST-${RELEASE_TAG}-release.apk"
+
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -v 4 "$UNSIGNED_APK" "$ALIGNED_APK" > /dev/null
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign \
+              --ks "$KEYSTORE_PATH" \
+              --ks-pass "env:KEYSTORE_PASS" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "env:KEY_PASS" \
+              --out "$OUT_APK" \
+              "$ALIGNED_APK"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$OUT_APK"
+            rm -f "$KEYSTORE_PATH" "$ALIGNED_APK"
+            echo "apk_variant=signed-release" >> "$GITHUB_OUTPUT"
+          else
+            (cd android && ./gradlew assembleDebug --no-daemon)
+            OUT_APK="BONK-BLAST-${RELEASE_TAG}-debug.apk"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+            echo "apk_variant=debug-signed" >> "$GITHUB_OUTPUT"
+          fi
+
+          ls -lh "$OUT_APK"
+          echo "apk_file=${OUT_APK}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK as GitHub Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.apk_file }}
+          path: ${{ steps.apk.outputs.apk_file }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish new GitHub Release (never overwrites existing releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.tag.outputs.release_tag }}
+          APK_FILE: ${{ steps.apk.outputs.apk_file }}
+          APK_VARIANT: ${{ steps.apk.outputs.apk_variant }}
+        run: |
+          set -e
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists. Aborting publish to protect existing release assets."
+            exit 1
+          fi
+
+          NOTES="Automated Android APK build for **BONK BLAST! ${RELEASE_TAG}** by GAURESH GAMES (\`com.gaureshgames.bonkblast\`).
+
+          - Variant: \`${APK_VARIANT}\`
+          - Orientation: Landscape (\`sensorLandscape\`)
+          - Official launcher icons: Regular, Round, and Adaptive layers (\`mdpi\`–\`xxxhdpi\`)"
+
+          gh release create "$RELEASE_TAG" "$APK_FILE" \
+            --title "BONK BLAST! ${RELEASE_TAG}" \
+            --notes "$NOTES" \
+            --target "${{ github.sha }}" \
+            --latest
