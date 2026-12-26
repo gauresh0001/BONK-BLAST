@@ -120,12 +120,23 @@ See [`ANDROID_LAN_GUIDE.md`](ANDROID_LAN_GUIDE.md) for full LAN and native Capac
 
 ## Android APK Builds & GitHub Releases
 
-This repository includes an automated GitHub Actions workflow at [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml) that:
+The native **Capacitor 8.7.2** Android Gradle project is integrated directly in `android/` and targets **Android 16+ (API 36)**:
 
-1. Sets up **Node.js 22**, **Java 21 (Temurin)**, **Android SDK 35** (`platform-tools`, `platforms;android-35`, `build-tools;35.0.0`), and **Gradle caching**.
-2. Builds the production web bundle (`npm run build`).
-3. Scaffolds **Capacitor 7** Android packaging while preserving the project's `AndroidManifest.xml`, `strings.xml`, `FileProvider`, landscape lock, LAN cleartext setting, and all official launcher/adaptive icons (`android/app/src/main/res/`).
-4. Compiles a **signed release APK** if signing secrets are configured, or an installable **debug-signed APK** otherwise.
+| Component | Configured Version |
+| --- | --- |
+| **Java (JDK)** | Java 21 (`JavaVersion.VERSION_21`) |
+| **Gradle Wrapper** | `8.14.3` (`android/gradlew`, `android/gradlew.bat`) |
+| **Android Gradle Plugin (AGP)** | `8.13.0` (`com.android.tools.build:gradle:8.13.0`) |
+| **Android SDK** | `minSdk 24` (Android 7.0+) · `compileSdk 36` · `targetSdk 36` (Android 16+) |
+| **Capacitor** | `8.7.2` (`@capacitor/core`, `@capacitor/cli`, `@capacitor/android`) |
+| **App Identity** | `BONK BLAST!` (`com.gaureshgames.bonkblast`, `sensorLandscape`) |
+
+The automated GitHub Actions workflow at [`.github/workflows/android-build.yml`](.github/workflows/android-build.yml):
+
+1. Sets up **Node.js 22**, **Java 21 (Temurin)**, **Android SDK 36** (`platform-tools`, `platforms;android-36`, `build-tools;36.0.0`), and **Gradle caching**.
+2. Installs dependencies and builds the production web bundle (`npm run build`).
+3. Runs `npx cap sync android` against the integrated `android/` Gradle project (preserving `AndroidManifest.xml`, `strings.xml`, `FileProvider`, landscape lock, LAN cleartext setting, and all official launcher/adaptive icons).
+4. Compiles a **signed release APK** via `./gradlew assembleRelease` if signing secrets are configured, or an installable **debug-signed APK** via `./gradlew assembleDebug` otherwise.
 5. Uploads the APK as a **30-day GitHub Actions artifact** and publishes a new release under **Releases** using an unused tag (starting at `v1.0.1` and auto-incrementing so existing releases and Git tags are never overwritten).
 
 ### Optional Release Signing Secrets
@@ -150,15 +161,12 @@ To sign APKs with your own release keystore, add these secrets under `Settings �
 ### Manual Local Android Packaging
 
 ```bash
-npm run build
-npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-npx cap add android
-# Restore android/app/src/main/res and AndroidManifest.xml from this repo if replaced
-npx cap sync android
-npx cap open android
+npm install
+npm run android:sync     # Builds dist/ and syncs into android/
+npm run android:open     # Opens android/ in Android Studio
+# or build directly with Gradle Wrapper (requires local Java 21 + Android SDK 36):
+npm run android:build
 ```
-
-Then build the APK in Android Studio via **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
 
 ---
 

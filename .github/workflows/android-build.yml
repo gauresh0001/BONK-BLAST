@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    name: Build & Publish BONK BLAST! APK
+    name: Build & Publish BONK BLAST! APK (Android 16 / API 36)
     runs-on: ubuntu-latest
 
     steps:
@@ -43,58 +43,28 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install required Android SDK components
+      - name: Install Android 16 (API 36) SDK components
         run: |
           set +o pipefail
           yes | sdkmanager --licenses > /dev/null || true
           set -e
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install web dependencies
+      - name: Install dependencies (including Capacitor 8)
         run: npm install --legacy-peer-deps || npm install
 
       - name: Build production web bundle (dist/)
         run: npm run build
 
-      - name: Install Capacitor 7 packaging dependencies
-        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
-
-      - name: Scaffold Capacitor Android project & preserve official BONK BLAST! config
+      - name: Sync web bundle into native Android project
         run: |
-          if [ ! -f android/build.gradle ] || [ ! -f android/gradlew ]; then
-            mkdir -p /tmp/bonk_android_custom
-            if [ -d android/app/src/main/res ]; then
-              cp -r android/app/src/main/res /tmp/bonk_android_custom/res
-            fi
-            if [ -f android/app/src/main/AndroidManifest.xml ]; then
-              cp android/app/src/main/AndroidManifest.xml /tmp/bonk_android_custom/AndroidManifest.xml
-            fi
-            if [ -f android/app/src/main/ic_launcher-playstore.png ]; then
-              cp android/app/src/main/ic_launcher-playstore.png /tmp/bonk_android_custom/ic_launcher-playstore.png
-            fi
-
-            rm -rf android
-            npx cap add android
-
-            if [ -d /tmp/bonk_android_custom/res ]; then
-              rm -rf android/app/src/main/res/mipmap-*
-              rm -f android/app/src/main/res/drawable/ic_launcher_background.xml
-              rm -f android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
-              cp -r /tmp/bonk_android_custom/res/* android/app/src/main/res/
-            fi
-            if [ -f /tmp/bonk_android_custom/AndroidManifest.xml ]; then
-              cp /tmp/bonk_android_custom/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-            fi
-            if [ -f /tmp/bonk_android_custom/ic_launcher-playstore.png ]; then
-              cp /tmp/bonk_android_custom/ic_launcher-playstore.png android/app/src/main/ic_launcher-playstore.png
-            fi
-          fi
           npx cap sync android
+          chmod +x android/gradlew
 
-      - name: Configure Gradle & check signing secrets
+      - name: Check signing secrets
         id: signing
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -102,7 +72,6 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          chmod +x android/gradlew
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "signed_release=true" >> "$GITHUB_OUTPUT"
             echo "Release signing secrets detected. Building signed release APK."
@@ -150,7 +119,7 @@ jobs:
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "Selected release tag: ${RELEASE_TAG}"
 
-      - name: Build Android APK
+      - name: Build Android APK with Gradle Wrapper
         id: apk
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -161,6 +130,7 @@ jobs:
           RELEASE_TAG: ${{ steps.tag.outputs.release_tag }}
         run: |
           set -e
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ "$SIGNED_RELEASE" = "true" ]; then
             (cd android && ./gradlew assembleRelease --no-daemon)
             KEYSTORE_PATH="/tmp/bonk-blast-release.jks"
@@ -169,16 +139,15 @@ jobs:
             ALIGNED_APK="/tmp/bonk-blast-aligned.apk"
             OUT_APK="BONK-BLAST-${RELEASE_TAG}-release.apk"
 
-            SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-            "$SDK_ROOT/build-tools/35.0.0/zipalign" -f -v 4 "$UNSIGNED_APK" "$ALIGNED_APK" > /dev/null
-            "$SDK_ROOT/build-tools/35.0.0/apksigner" sign \
+            "$SDK_ROOT/build-tools/36.0.0/zipalign" -f -v 4 "$UNSIGNED_APK" "$ALIGNED_APK" > /dev/null
+            "$SDK_ROOT/build-tools/36.0.0/apksigner" sign \
               --ks "$KEYSTORE_PATH" \
               --ks-pass "env:KEYSTORE_PASS" \
               --ks-key-alias "$KEY_ALIAS" \
               --key-pass "env:KEY_PASS" \
               --out "$OUT_APK" \
               "$ALIGNED_APK"
-            "$SDK_ROOT/build-tools/35.0.0/apksigner" verify "$OUT_APK"
+            "$SDK_ROOT/build-tools/36.0.0/apksigner" verify "$OUT_APK"
             rm -f "$KEYSTORE_PATH" "$ALIGNED_APK"
             echo "apk_variant=signed-release" >> "$GITHUB_OUTPUT"
           else
@@ -215,6 +184,8 @@ jobs:
           NOTES="Automated Android APK build for **BONK BLAST! ${RELEASE_TAG}** by GAURESH GAMES (\`com.gaureshgames.bonkblast\`).
 
           - Variant: \`${APK_VARIANT}\`
+          - Android SDK: \`minSdk 24\` / \`compileSdk 36\` / \`targetSdk 36\` (Android 16+)
+          - Toolchain: Java 21 · AGP 8.13.0 · Gradle 8.14.3 · Capacitor 8.7.2
           - Orientation: Landscape (\`sensorLandscape\`)
           - Official launcher icons: Regular, Round, and Adaptive layers (\`mdpi\`–\`xxxhdpi\`)"
 
