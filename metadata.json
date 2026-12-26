@@ -1,0 +1,6 @@
+{
+  "name": "BONK BLAST!",
+  "description": "THROW. FIGHT. EXPLODE. REPEAT! A 3D multiplayer party-brawler by GAURESH GAMES with 8 characters, 8 chaotic arenas, 8 game modes, and real WebSocket LAN multiplayer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
